@@ -12,8 +12,8 @@ android {
         applicationId = "jp.sanmi.keijitv"
         minSdk = 22
         targetSdk = 36
-        versionCode = 1011
-        versionName = "keiji-1.2.6"
+        versionCode = 1013
+        versionName = "keiji-1.2.8"
     }
 
     signingConfigs {

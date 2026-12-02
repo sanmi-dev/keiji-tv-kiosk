@@ -80,7 +80,10 @@ class StayOnTopService : Service() {
             // 起動時（BOOT_COMPLETED はこのサービスを起動するだけ）は、この最初の1回で前面に出すので設定を見ない
             if (isActivityVisible) shownOnce = true
             val enabled = AutoStart.patrolEnabled(AutoReturnSetting.get(this@StayOnTopService), shownOnce)
-            if (AutoStart.shouldPatrolReturn(enabled, isActivityVisible, SystemClock.elapsedRealtime(), pauseUntil)) {
+            val interactive = try {
+                (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+            } catch (_: Exception) { true }
+            if (AutoStart.shouldPatrolReturnAwake(enabled, isActivityVisible, interactive, SystemClock.elapsedRealtime(), pauseUntil)) {
                 bringAppToFront()
             } else {
                 Log.i("StayOnTopService", "Activity is visible, paused for settings, or auto return is off; skipping bring to front")

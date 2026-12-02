@@ -59,6 +59,21 @@
   #songs { list-style: none; margin: 8px 0 0; padding: 0; }
   #songs li { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); padding: 6px 0; }
   #songs li span.nm { word-break: break-all; }
+  #slMsg { font-size: .9rem; color: #475569; }
+  #slMsg.err { color: var(--danger); }
+  #slList { overflow-x: auto; margin-top: 8px; }
+  #slList table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+  #slList th, #slList td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  #slList th { color: var(--muted); font-weight: normal; white-space: nowrap; }
+  #slList td.nw { white-space: nowrap; }
+  #skMsg { font-size: .9rem; color: #475569; }
+  #skMsg.err { color: var(--danger); }
+  #skList { overflow-x: auto; margin-top: 8px; }
+  #skList table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+  #skList th, #skList td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; white-space: nowrap; }
+  #skList th { color: var(--muted); font-weight: normal; }
+  #skText { width: 100%; height: 8em; margin-top: 8px; font-size: .8rem; font-family: monospace; }
+  #slText { width: 100%; height: 8em; margin-top: 8px; font-size: .8rem; font-family: monospace; }
   /* ===== ブラウザモード（画面いっぱい） ===== */
   #browserMode { position: fixed; inset: 0; background: #dee3e1; display: flex; flex-direction: column; z-index: 100; }
   #browserMode .bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #eef2f0; border-bottom: 1px solid var(--line); }
@@ -173,6 +188,49 @@
         <a id="castMark" href="#">テレビに映す</a>
       </div>
     </div>
+    <div id="slCard" class="card">
+      <div class="row">
+        <b>音楽の記録</b>
+        <span class="grow"></span>
+        <button id="slToggle" type="button" class="ghost" aria-expanded="false" aria-controls="slBody">開く</button>
+      </div>
+      <div id="slBody" class="hide">
+        <p class="note" style="margin:8px 0">音楽が止まったときなどの、テレビ内の記録です（新しい順・最大200件）。開いたときと「更新」を押したときだけテレビから取ってきます。日時はこのPCの時計での表示です。</p>
+        <div class="row">
+          <button id="slReload" type="button" class="ghost">更新</button>
+          <button id="slCopy" type="button" class="ghost" disabled>コピー</button>
+          <span id="slMsg" role="status"></span>
+        </div>
+        <div id="slList"></div>
+        <textarea id="slText" class="hide" readonly aria-label="記録（コピー用）"></textarea>
+      </div>
+    </div>
+    <div id="smCard" class="card">
+      <div class="row">
+        <label><input id="smOn" type="checkbox" autocomplete="off" disabled> 起動したら音楽を流す</label>
+        <span id="smMsg" role="status"></span>
+      </div>
+    </div>
+    <div id="skCard" class="card">
+      <div class="row">
+        <b>広告</b>
+        <span class="grow"></span>
+        <button id="skToggle" type="button" class="ghost" aria-expanded="false" aria-controls="skBody">開く</button>
+      </div>
+      <div id="skBody" class="hide">
+        <div class="row" style="margin-top:8px">
+          <label><input id="skOn" type="checkbox" autocomplete="off" disabled> スキップボタンが出たら押す</label>
+        </div>
+        <p class="note" style="margin:8px 0">スキップできない広告は最後まで流れます。下は広告の記録です（新しい順・最大100件）。日時はこのPCの時計での表示です。</p>
+        <div class="row">
+          <button id="skReload" type="button" class="ghost">更新</button>
+          <button id="skCopy" type="button" class="ghost" disabled>コピー</button>
+          <span id="skMsg" role="status"></span>
+        </div>
+        <div id="skList"></div>
+        <textarea id="skText" class="hide" readonly aria-label="広告の記録（コピー用）"></textarea>
+      </div>
+    </div>
   </section>
 </main>
 <div id="browserMode" class="hide">
@@ -252,6 +310,7 @@ function kjCastLink(input) {
   function showPair() {
     token = ''; try { localStorage.removeItem(TOKEN_KEY); } catch (e) { }
     polling = false; setConn(false);
+    clearStopLog(); clearAdLog(); smSeq++; smBusy = false; smNow = null; smMsg('', false); smIdle();
     if (!$('browserMode').classList.contains('hide')) closeBrowser();
     $('ctrlView').classList.add('hide'); $('pairView').classList.remove('hide');
     $('pin').value = ''; $('pin').focus();
@@ -261,6 +320,7 @@ function kjCastLink(input) {
     $('pairView').classList.add('hide'); $('ctrlView').classList.remove('hide');
     if (!polling) { polling = true; pollFrame(); pollState(); }
     loadSongs();
+    smCheck();
   }
   function requestPin() { fetch('/api/pin-request', { method: 'POST' }).catch(function () { }); }
   function form(obj) {
@@ -782,6 +842,326 @@ function kjCastLink(input) {
   // 枠の外に落としても、ブラウザがファイルを開いてしまわないようにする
   window.addEventListener('dragover', function (e) { e.preventDefault(); });
   window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+/*<stoplog>*/
+  // ===== 音楽の記録（開いたときと「更新」のときだけ取得。自動取得はしない。表示は textContent だけ） =====
+  var slBusy = false, slSeq = 0, slItems = [];
+  var SL_SYM = {
+    stall: '位置が進まない', paused_auto: '勝手に一時停止', paused_human: '人が一時停止', resume_ng: '再開しても進まない',
+    dialog: '確認の枠が出ている', error: 'エラー', consent: '同意の画面', login: 'ログインの画面', confirm: '確認の画面', age: '年齢確認の画面',
+    noreply: '見張りの返事なし', badreply: '見張りの返事の形が違う', silent: '進んでいるが無音', ad_wait: '広告のまま進まない',
+    seek_wait: '位置の移動中のまま', ended: '終わったまま次へ進まない', offline: 'ネットにつながっていない', hidden: '画面が裏に回っている',
+    nomedia: '動画が見つからない', unknown: '画面や位置が分からない'
+  };
+  var SL_END = { recovered: '再生が戻った', ongoing: '今も止まっている', restart: 'アプリの再起動で打ち切り', left: 'ほかのページへ移った' };
+  var SL_RESULT = { ok: '再生できた', ng: '60秒以内に進まなかった', unknown: '結果は不明' };
+  var SL_PAGE = { consent: '同意の画面', login: 'ログインの画面', age: '年齢確認の画面', error: 'エラーの画面', dialog: '確認の枠が出ている', confirm: '確認の画面', unknown: '画面の種類は不明' };
+  var SL_READY = { '0': '読み込み待ち（何も届いていない）', '1': '読み込み待ち（動画の情報だけ）', '2': '今の場面だけ', '3': '少し先まで', '4': '十分に読み込めている' };
+  var SL_NET = { '0': '通信の準備前', '1': '通信待ち', '2': '読み込み中', '3': '読み込み元なし' };
+  var SL_WHY = { ad_after: '広告の直後', live: 'ライブ配信か長さ不明', user: '人が操作した直後', spacing: '前の開き直しから間もない', limit: '開き直しの上限', end: '終わりに近い', nostart: 'まだ一度も進んでいない', site: '対象外のサイトや動画', pending: '開き直しの結果待ち', error: '動画のエラー', other: 'その他', video: '動画が替わっていた', retry: '読み込みの再試行中', closed: '画面を閉じていた' };
+  var SL_CMD = { click: 'クリック', key: 'キー', text: '文字入力', scroll: 'スクロール', scrollTo: 'スクロール', navigate: 'URLを開く', back: '戻る', forward: '進む', reload: '再読込', cast: 'テレビに映す', preset: 'MP3/YouTube切替', stop: '停止' };
+  function slPad(n) { return n < 10 ? '0' + n : String(n); }
+  function slTime(ms) {
+    var d = new Date(Number(ms) || 0);
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + slPad(d.getHours()) + ':' + slPad(d.getMinutes()) + ':' + slPad(d.getSeconds());
+  }
+  function slPos(v) {
+    var n = Number(v);
+    if (v === undefined || v === '' || !isFinite(n) || n < 0) return '-';
+    n = Math.floor(n);
+    return Math.floor(n / 60) + ':' + slPad(n % 60);
+  }
+  function slLen(v) {
+    var n = Math.floor(Number(v));
+    if (!isFinite(n) || n < 0) return '-';
+    var h = Math.floor(n / 3600), m = Math.floor(n % 3600 / 60);
+    return (h ? h + '時間' : '') + (h || m ? m + '分' : '') + (n % 60) + '秒';
+  }
+  function slState(st) {
+    var p = [];
+    if (st.page && st.page !== 'ok') p.push(SL_PAGE[st.page] || '画面の種類は不明');
+    if (st.pos !== undefined) p.push('位置 ' + slPos(st.pos));
+    if (st.media === '0') p.push('動画なし');
+    if (st.paused === '1') p.push('一時停止中');
+    if (st.ad === '1') p.push('広告中');
+    if (st.err && st.err !== '0' && st.err !== '?') p.push('動画エラー ' + st.err);
+    if (st.ready && SL_READY[st.ready]) p.push('読み込み: ' + SL_READY[st.ready]);
+    if (st.net && SL_NET[st.net]) p.push('通信: ' + SL_NET[st.net]);
+    if (st.seeking === '1') p.push('位置の移動中');
+    if (st.ended === '1') p.push('最後まで再生済み');
+    if (st.muted === '1') p.push('消音');
+    if (st.vol === '0.00') p.push('音量0');
+    if (st.live === '1') p.push('ライブ配信');
+    if (st.online === '0') p.push('ネット切断');
+    if (st.visible === '0') p.push('画面が裏');
+    if (st.low === '1') p.push('メモリ不足');
+    return p.join('・') || '-';
+  }
+  function slDetail(it) {
+    var p = [], f = it.first || {}, l = it.last || {}, sym = it.sym || {};
+    var list = Object.keys(sym).map(function (k) {
+      var v = sym[k] || [];
+      return { k: k, at: Number(v[0]) || 0, n: Number(v[1]) || 0 };
+    });
+    list.sort(function (a, b) { return a.at - b.at; });
+    p.push('症状: ' + (list.map(function (x) { return (SL_SYM[x.k] || x.k) + '（' + x.at + '秒後' + (x.n > 1 ? '・' + x.n + '回' : '') + '）'; }).join(' → ') || '-'));
+    if (it.human) p.push('人が止めた扱い');
+    p.push('始め: ' + slState(f)); p.push('最後: ' + slState(l));
+    if (f.cmd && f.cmd !== 'none') p.push('直前の操作: ' + (SL_CMD[f.cmd] || f.cmd) + (f.cmdSec !== undefined ? '（' + f.cmdSec + '秒前）' : ''));
+    var ops = it.ops || {}, names = Object.keys(ops).filter(function (k) { return Array.isArray(ops[k]); });
+    names.sort(function (a, b) { return Number(ops[a][0]) - Number(ops[b][0]); });
+    if (names.length) p.push('停止中の操作: ' + names.map(function (k) { var n = Number(ops[k][1]) || 0; return (SL_CMD[k] || k) + '（' + (Number(ops[k][0]) || 0) + '秒後' + (n > 1 ? '・' + n + '回' : '') + '）'; }).join(' → '));
+    if (it.fix) p.push((it.end === 'left' ? 'この操作の後にほかのページへ移った: ' : 'この操作の後に戻った: ') + (SL_CMD[it.fix] || it.fix));
+    if (it.moved) p.push('別の動画・サイトに替わった');
+    if (it.vid) p.push('動画ID ' + it.vid);
+    else if (it.site === 'mp3') p.push('MP3');
+    if (it.resume) p.push('再開を試した回数 ' + it.resume);
+    if (it.reopen) p.push('続きから開き直し ' + it.reopen + '回: ' + (SL_RESULT[it.result] || '結果待ち'));
+    if (it.why) p.push('開き直さなかった理由: ' + (SL_WHY[it.why] || it.why));
+    if (it.code !== undefined) p.push('読み込みエラー番号 ' + it.code);
+    return p.join(' ／ ');
+  }
+  function slMem(it) {
+    var a = (it.first || {}).mem, b = (it.last || {}).mem;
+    return (a === undefined ? '-' : a + ' MB') + (b === undefined || b === a ? '' : ' → ' + b + ' MB');
+  }
+  // まとめは1つの文、停止は列ごとの文字にする
+  function slRow(it) {
+    if (it.type === 'sum') return [slTime(it.hour) + ' からの1時間: 停止 ' + it.n + '件・合計 ' + slLen(it.sec) + '・最長 ' + slLen(it.max) + '・うち人の停止 ' + it.human + '件・アプリの起動 ' + it.starts + '回'];
+    return [slTime(it.start), slLen(it.sec), it.split ? '別の停止に移った' : it.fix && it.end === 'recovered' ? '操作の後に再生が戻った' : it.fix && it.end === 'left' ? '操作の後にほかのページへ移った' : SL_END[it.end] || String(it.end || ''), slDetail(it), slMem(it)];
+  }
+  function slMsg(text, isErr) { $('slMsg').textContent = text; $('slMsg').classList.toggle('err', !!isErr); }
+  function slDraw() {
+    var box = $('slList');
+    box.textContent = '';
+    $('slText').value = ''; $('slText').classList.add('hide');
+    if (!slItems.length) { slMsg('まだ記録はありません', false); return; }
+    slMsg(slItems.length + ' 件', false);
+    var tbl = document.createElement('table'), head = document.createElement('tr');
+    ['開始', '長さ', '終わり方', '内容', '空きメモリ'].forEach(function (h) { var th = document.createElement('th'); th.textContent = h; head.appendChild(th); });
+    tbl.appendChild(head);
+    slItems.forEach(function (it) {
+      var tr = document.createElement('tr');
+      slRow(it).forEach(function (c, i, row) { var td = document.createElement(row.length === 1 ? 'th' : 'td'); if (row.length === 1) td.colSpan = 5; else if (i !== 3) td.className = 'nw'; td.textContent = c; tr.appendChild(td); });
+      tbl.appendChild(tr);
+    });
+    box.appendChild(tbl);
+  }
+  function slLoad() {
+    if (slBusy) return;
+    slBusy = true;
+    var my = ++slSeq;
+    $('slReload').disabled = true; $('slCopy').disabled = true;
+    slMsg('読み込んでいます…', false);
+    api('/api/stoplog').then(function (r) { if (r.status !== 200) throw new Error('status'); return r.json(); }).then(function (d) {
+      if (my !== slSeq) return;
+      if (!d || !Array.isArray(d.items)) throw new Error('format');
+      slItems = d.items; slDraw();
+    }).catch(function () {
+      if (my !== slSeq) return;
+      slItems = []; $('slList').textContent = '';
+      slMsg('記録を読めませんでした', true);
+    }).then(function () {
+      if (my !== slSeq) return;
+      slBusy = false; $('slReload').disabled = false; $('slCopy').disabled = !slItems.length;
+    });
+  }
+  // 接続番号の画面に戻るとき、表示済みの記録を消す（読み込み中の返事も捨てる）
+  function clearStopLog() {
+    slSeq++; slBusy = false; slItems = [];
+    $('slList').textContent = ''; $('slText').value = ''; $('slText').classList.add('hide');
+    slMsg('', false);
+    $('slBody').classList.add('hide');
+    $('slToggle').textContent = '開く'; $('slToggle').setAttribute('aria-expanded', 'false');
+    $('slReload').disabled = false; $('slCopy').disabled = true;
+  }
+  $('slToggle').addEventListener('click', function () {
+    var open = $('slBody').classList.contains('hide');
+    $('slBody').classList.toggle('hide', !open);
+    $('slToggle').textContent = open ? '閉じる' : '開く';
+    $('slToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) slLoad();
+  });
+  $('slReload').addEventListener('click', slLoad);
+  $('slCopy').addEventListener('click', function () {
+    if (!slItems.length) return;
+    var text = slItems.map(function (it) { return slRow(it).join('\t'); }).join('\n');
+    // http の画面では navigator.clipboard が使えないので、選択できる文字を出して代わりにする
+    function fallback() {
+      var ta = $('slText');
+      ta.value = text; ta.classList.remove('hide'); ta.focus(); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      if (ok) { ta.classList.add('hide'); slMsg('コピーしました', false); }
+      else slMsg('下の文字を選択しました。Ctrl+C でコピーしてください', false);
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { slMsg('コピーしました', false); }, fallback);
+    else fallback();
+  });
+/*</stoplog>*/
+
+/*<startmusic>*/
+  // ===== 起動したら音楽を流す（開いたとき1回だけ現在値を取得。表示は textContent だけ） =====
+  var smBusy = false, smSeq = 0, smNow = null;   // smNow: 今の設定（null は不明）
+  function smMsg(text, isErr) { $('smMsg').textContent = text; $('smMsg').classList.toggle('err', !!isErr); }
+  function smIdle() { $('smOn').checked = smNow === true; $('smOn').disabled = smBusy || smNow === null; }
+  function smWait(p) { return Promise.race([p, new Promise(function (ok, ng) { setTimeout(function () { ng(new Error('timeout')); }, 10000); })]); }
+  function smCheck() {
+    var my = ++smSeq;
+    smBusy = true; smNow = null; smIdle();
+    smMsg('今の設定を確かめています', false);
+    smWait(api('/api/startmusic').then(function (r) { if (r.status !== 200) throw new Error('status'); return r.json(); })).then(function (d) {
+      if (my !== smSeq) return;
+      if (!d || (d.start !== 'on' && d.start !== 'off')) throw new Error('format');
+      smNow = d.start === 'on'; smMsg('', false);
+    }).catch(function () {
+      if (my !== smSeq) return;
+      smNow = null; smMsg('今の設定を確かめられません', true);
+    }).then(function () { if (my === smSeq) { smBusy = false; smIdle(); } });
+  }
+  $('smOn').addEventListener('change', function () {
+    if (smBusy || smNow === null) { smIdle(); return; }
+    var want = $('smOn').checked, my = ++smSeq;
+    smBusy = true; smIdle();
+    $('smOn').checked = want;
+    smMsg('切り替えています…', false);
+    smWait(api('/api/startmusic', { method: 'POST', body: form({ value: want ? 'on' : 'off' }) }).then(function (r) {
+      if (r.status !== 200 && r.status !== 500) throw new Error('status');
+      return r.json().then(function (d) { return { saved: r.status === 200, d: d }; });
+    })).then(function (x) {
+      if (my !== smSeq) return;
+      var d = x.d;
+      if (!d || d.ok !== x.saved || (d.start !== 'on' && d.start !== 'off') || (x.saved && d.start !== (want ? 'on' : 'off'))) throw new Error('format');
+      smNow = d.start === 'on'; smBusy = false; smIdle();
+      if (x.saved) smMsg(want ? 'オンにしました' : 'オフにしました', false);
+      else smMsg('保存できませんでした', true);
+    }).catch(function () { if (my === smSeq) smCheck(); });
+  });
+/*</startmusic>*/
+/*<adlog>*/
+  // ===== 広告（開いたときと「更新」のときだけ取得。自動取得はしない。表示は textContent だけ） =====
+  var skBusy = false, skSeq = 0, skItems = [], skNow = null;   // skNow: 今の設定（null は不明）
+  var SK_END = { main: '本編に戻った', left: 'ほかのページへ移った', gap: '記録が途切れた', ongoing: '広告中' };
+  var SK_SKIP = { none: '押していない', off: 'オフ', pressed: '押した', ng: '押したが変わらない' };
+  var SK_BACK = { '-1': '60秒たっても戻らない', '-2': '測定中', '-3': '途中で測れなくなった', '-4': '続けて次の広告' };
+  var SK_LOST = '今の設定を確かめられません。更新を押してください';
+  function skOk(v, min) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= min; }
+  // 決めた語だけを文字にする（constructor などは '-'）
+  function skName(map, k) { return (typeof k === 'string' || typeof k === 'number') && Object.prototype.hasOwnProperty.call(map, k) ? map[k] : '-'; }
+  function skSec(v) { return skOk(v, 0) ? v + '秒' : '-'; }
+  function skRow(it) {
+    var back = it.end === 'ongoing' ? '-' : skOk(it.back, 0) ? skSec(it.back) : typeof it.back === 'number' ? skName(SK_BACK, it.back) : '-';
+    return [skOk(it.start, 0) ? slTime(it.start) : '-', skSec(it.sec), skName(SK_END, it.end), skName(SK_SKIP, it.skip) + (skOk(it.presses, 2) ? '（' + it.presses + '回）' : ''),
+      back, skSec(it.still), skOk(it.loop, 0) ? it.loop + '回' : '-'];
+  }
+  // 返事が来ないまま待ち続けない
+  function skWait(p) { return Promise.race([p, new Promise(function (ok, ng) { setTimeout(function () { ng(new Error('timeout')); }, 10000); })]); }
+  function skGet() {
+    return skWait(api('/api/adlog').then(function (r) { if (r.status !== 200) throw new Error('status'); return r.json(); })).then(function (d) {
+      if (!d || !Array.isArray(d.items) || (d.skip !== 'on' && d.skip !== 'off')) throw new Error('format');
+      return d;
+    });
+  }
+  function skMsg(text, isErr) { $('skMsg').textContent = text; $('skMsg').classList.toggle('err', !!isErr); }
+  function skIdle() {
+    $('skOn').checked = skNow === true; $('skOn').disabled = skBusy || skNow === null;
+    $('skReload').disabled = skBusy; $('skCopy').disabled = skBusy || !skItems.length;
+  }
+  function skDraw() {
+    var box = $('skList');
+    box.textContent = '';
+    $('skText').value = ''; $('skText').classList.add('hide');
+    if (!skItems.length) { skMsg('まだ広告の記録はありません', false); return; }
+    skMsg(skItems.length + ' 件', false);
+    var tbl = document.createElement('table');
+    function line(cells, tag) {
+      var tr = document.createElement('tr');
+      cells.forEach(function (c) { var e = document.createElement(tag); e.textContent = c; tr.appendChild(e); });
+      tbl.appendChild(tr);
+    }
+    line(['開始', '長さ', '終わり方', 'スキップ', '本編に戻るまで', '止まっていた秒', '再生のかけ直し'], 'th');
+    skItems.forEach(function (it) { line(skRow(it), 'td'); });
+    box.appendChild(tbl);
+  }
+  function skLoad() {
+    if (skBusy) return;
+    var my = ++skSeq;
+    skBusy = true; skIdle();
+    skMsg('読み込んでいます…', false);
+    skGet().then(function (d) {
+      if (my !== skSeq) return;
+      skNow = d.skip === 'on'; skItems = d.items; skDraw();
+    }).catch(function () {
+      if (my !== skSeq) return;
+      skNow = null; skItems = []; $('skList').textContent = ''; $('skText').value = ''; $('skText').classList.add('hide');
+      skMsg('広告の記録を読めませんでした', true);
+    }).then(function () { if (my === skSeq) { skBusy = false; skIdle(); } });
+  }
+  // 接続番号の画面に戻るとき、表示済みの記録と設定を消す（待っている返事も捨てる）
+  function clearAdLog() {
+    skSeq++; skBusy = false; skItems = []; skNow = null;
+    $('skList').textContent = ''; $('skText').value = ''; $('skText').classList.add('hide');
+    skMsg('', false); skIdle();
+    $('skBody').classList.add('hide');
+    $('skToggle').textContent = '開く'; $('skToggle').setAttribute('aria-expanded', 'false');
+  }
+  $('skToggle').addEventListener('click', function () {
+    var open = $('skBody').classList.contains('hide');
+    $('skBody').classList.toggle('hide', !open);
+    $('skToggle').textContent = open ? '閉じる' : '開く';
+    $('skToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) skLoad();
+  });
+  $('skReload').addEventListener('click', skLoad);
+  // 切替の結果が分からないとき: 設定を不明にして、1回だけ読み直す
+  function skCheck() {
+    var my = ++skSeq;
+    skBusy = true; skNow = null; skIdle();
+    skMsg('今の設定を確かめています', false);
+    skGet().then(function (d) {
+      if (my !== skSeq) return;
+      skItems = d.items; skDraw();
+      skNow = d.skip === 'on';
+      skMsg(skNow ? '今の設定はオンです' : '今の設定はオフです', false);
+    }).catch(function () {
+      if (my !== skSeq) return;
+      skNow = null; skMsg(SK_LOST, true);
+    }).then(function () { if (my === skSeq) { skBusy = false; skIdle(); } });
+  }
+  $('skOn').addEventListener('change', function () {
+    if (skBusy || skNow === null) { skIdle(); return; }
+    var want = $('skOn').checked, my = ++skSeq;
+    skBusy = true; skIdle();
+    $('skOn').checked = want;
+    skMsg('切り替えています…', false);
+    skWait(api('/api/skipad', { method: 'POST', body: form({ value: want ? 'on' : 'off' }) }).then(function (r) {
+      if (r.status !== 200 && r.status !== 500) throw new Error('status');
+      return r.json().then(function (d) { return { saved: r.status === 200, d: d }; });
+    })).then(function (x) {
+      if (my !== skSeq) return;
+      var d = x.d;
+      if (!d || d.ok !== x.saved || (d.skip !== 'on' && d.skip !== 'off') || (x.saved && d.skip !== (want ? 'on' : 'off'))) throw new Error('format');
+      skNow = d.skip === 'on'; skBusy = false; skIdle();
+      if (x.saved) skMsg(want ? 'オンにしました' : 'オフにしました', false);
+      else skMsg('保存できませんでした' + (!want && !skNow ? '。今はオフですが、電源を入れ直すとオンに戻ることがあります' : ''), true);
+    }).catch(function () { if (my === skSeq) skCheck(); });
+  });
+  $('skCopy').addEventListener('click', function () {
+    if (!skItems.length) return;
+    var text = skItems.map(function (it) { return skRow(it).join('\t'); }).join('\n');
+    // http の画面では navigator.clipboard が使えないので、選択できる文字を出して代わりにする
+    function fallback() {
+      var ta = $('skText');
+      ta.value = text; ta.classList.remove('hide'); ta.focus(); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      if (ok) { ta.classList.add('hide'); skMsg('コピーしました', false); }
+      else skMsg('下の文字を選択しました。Ctrl+C でコピーしてください', false);
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { skMsg('コピーしました', false); }, fallback);
+    else fallback();
+  });
+/*</adlog>*/
 
   if (token) showCtrl(); else showPair();
   readCastHash();

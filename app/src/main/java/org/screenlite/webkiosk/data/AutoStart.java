@@ -37,4 +37,9 @@ public final class AutoStart {
     public static boolean shouldPatrolReturn(boolean enabled, boolean visible, long now, long pauseUntil) {
         return enabled && shouldBringToFront(visible, now, pauseUntil);
     }
+
+    /** 画面が消えている（待機中）間は前面に戻さない。 */
+    public static boolean shouldPatrolReturnAwake(boolean enabled, boolean visible, boolean interactive, long now, long pauseUntil) {
+        return interactive && shouldPatrolReturn(enabled, visible, now, pauseUntil);
+    }
 }

@@ -227,6 +227,7 @@ public class SongTest {
     check("B4 キーボードをそのまま送る（keydown）・日本語は確定後（compositionend）", () -> ok(store.contains("keydown") && store.contains("compositionend") && store.contains("isComposing"), "kb"));
     check("B5 Esc 長押しで解除", () -> ok(store.contains("Esc") && store.contains("長押し"), "esc"));
     check("B6 配色は緑", () -> ok(store.contains("#2a6f5f"), "green"));
+    check("F1 中継画像はスクロール分をずらして撮る（下げると白くなる不具合 11-18）", () -> ok(java.util.regex.Pattern.compile("canvas\\.translate\\(-getScrollX\\(\\), -getScrollY\\(\\)\\)[^\\n]*draw\\(canvas\\)").matcher(rv).find(), "translate"));
     check("K1 PageUp/PageDown/Home/End/Delete を送れる", () -> {
       CommandQueue q = new CommandQueue(10);
       for (String k : new String[]{"PageUp", "PageDown", "Home", "End", "Delete"}) q.submit("action=key&value=" + k);

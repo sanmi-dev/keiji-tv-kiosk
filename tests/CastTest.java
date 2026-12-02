@@ -105,7 +105,7 @@ public class CastTest {
 
     // ===== 版 =====
     String g = read("app/build.gradle.kts");
-    eq("版は 1011 / keiji-1.2.6", true, g.contains("versionCode = 1011") && g.contains("\"keiji-1.2.6\""));
+    eq("版は 1013 / keiji-1.2.8", true, g.contains("versionCode = 1013") && g.contains("\"keiji-1.2.8\""));
 
     System.out.println(failed == 0 ? "ALL PASS (" + passed + ")" : failed + " FAILED / " + passed + " passed");
     if (failed > 0) System.exit(1);

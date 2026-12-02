@@ -33,6 +33,8 @@ public final class MusicHttp {
     private volatile Runnable pinRequestListener = null;
     private final ArrayDeque<Long> pinRequests = new ArrayDeque<>();
     private volatile SongLibrary songs = null;
+    private volatile StopBook stopBook = null;
+    private volatile AdLog adLog = null;
 
     public MusicHttp(PinPairing pairing, CommandQueue queue, Frames frames, Assets assets) {
         this.pairing = pairing; this.queue = queue; this.frames = frames; this.assets = assets;
@@ -41,6 +43,12 @@ public final class MusicHttp {
     public void setPinRequestListener(Runnable r) { this.pinRequestListener = r; }
 
     public void setSongs(SongLibrary lib) { this.songs = lib; }
+
+    public void setStopBook(StopBook book) { this.stopBook = book; }
+
+    public void setAdLog(AdLog log) { this.adLog = log; }
+    private volatile StartMusic startMusic = null;
+    public void setStartMusic(StartMusic s) { this.startMusic = s; }
 
     /** PUT /api/song: 本文はストリームのまま曲の保存へ。 */
     public Response upload(Request r, java.io.InputStream in, long len) {
@@ -116,6 +124,43 @@ public final class MusicHttp {
                 byte[] j = frames.latestJpeg();
                 if (j == null) return new Response(204, "image/jpeg", new byte[0], common());
                 return new Response(200, "image/jpeg", j, common());
+            }
+            case "/api/stoplog": {
+                if (!m.equals("GET")) return text(405, "method");
+                if (!authed(r)) return json(401, "{\"ok\":false}");
+                StopBook sb = stopBook;
+                if (sb == null) return json(503, "{\"ok\":false}");
+                return json(200, sb.toJson(now));
+            }
+            case "/api/adlog": {
+                if (!m.equals("GET")) return text(405, "method");
+                if (!authed(r)) return json(401, "{\"ok\":false}");
+                AdLog al = adLog;
+                if (al == null) return json(503, "{\"ok\":false}");
+                return json(200, al.toJson());
+            }
+            case "/api/skipad": {
+                if (!m.equals("POST")) return text(405, "method");
+                if (!authed(r)) return json(401, "{\"ok\":false}");
+                AdLog al = adLog;
+                if (al == null) return json(503, "{\"ok\":false}");
+                String v = CommandQueue.parseFormSafe(body(r)).get("value");
+                if (!"on".equals(v) && !"off".equals(v)) return json(400, "{\"ok\":false}");
+                boolean saved = al.setEnabledSaved("on".equals(v));
+                return json(saved ? 200 : 500, "{\"ok\":" + saved + ",\"skip\":\"" + (al.isEnabled() ? "on" : "off") + "\"}");
+            }
+            case "/api/startmusic": {
+                if (!m.equals("GET") && !m.equals("POST")) return text(405, "method");
+                if (!authed(r)) return json(401, "{\"ok\":false}");
+                StartMusic sm = startMusic;
+                if (sm == null) return json(503, "{\"ok\":false}");
+                boolean saved = true;
+                if (m.equals("POST")) {
+                    String v = CommandQueue.parseFormSafe(body(r)).get("value");
+                    if (!"on".equals(v) && !"off".equals(v)) return json(400, "{\"ok\":false}");
+                    saved = sm.setSaved("on".equals(v));
+                }
+                return json(saved ? 200 : 500, "{\"ok\":" + saved + ",\"start\":\"" + (sm.isOn() ? "on" : "off") + "\"}");
             }
             case "/api/songs": {
                 if (!m.equals("GET")) return text(405, "method");
